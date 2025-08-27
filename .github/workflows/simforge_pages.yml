@@ -1,0 +1,123 @@
+name: SimForge Web — Zero Commit, Zero Token
+
+on:
+  push:
+    branches: [ "main" ]      # se lance au commit
+  workflow_dispatch:           # relançable à la main
+
+permissions:
+  contents: read               # pas de push → pas de write
+  pages: write                 # pour déployer GitHub Pages
+  id-token: write              # OIDC pour deploy-pages
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate site (web game files)
+        shell: bash
+        run: |
+          python - <<'PY'
+          # -*- coding: utf-8 -*-
+          import json, pathlib
+          site = pathlib.Path("_site"); site.mkdir(parents=True, exist_ok=True)
+          data = site/"data"; data.mkdir(parents=True, exist_ok=True)
+
+          TEMPLATES = {
+            "farm_sim": {
+              "title":"AgriSim","tick_sec":1.0,
+              "resources":["blé","lait","bois","diesel"],
+              "chains":[{"in":{"semences":1},"out":{"blé":1},"time":60},{"in":{"blé":2},"out":{"farine":1},"time":90}],
+              "modules":{"coop":{"description":"Coop","fee_pct":2.0},"dealership":{"description":"Concession","markup_pct":8.5},"sawmill":{"description":"Scierie","efficiency":1.2}},
+              "theme":{"bg":"#121e12","primary":"#78c878","accent":"#e6c85a"}
+            },
+            "transport_tycoon": {
+              "title":"TranspoSim","tick_sec":0.8,
+              "resources":["passagers","colis","carburant"],
+              "chains":[{"in":{"colis":1},"out":{"revenu":100},"time":45}],
+              "modules":{"dealership":{"description":"Concession transport","markup_pct":7.5}},
+              "theme":{"bg":"#14161e","primary":"#78b4ff","accent":"#ff8c5a"}
+            },
+            "forestry_manager": {
+              "title":"ForestSim","tick_sec":1.2,
+              "resources":["grumes","planches","copeaux"],
+              "chains":[{"in":{"grumes":2},"out":{"planches":3},"time":120}],
+              "modules":{"sawmill":{"description":"Scierie","efficiency":1.25},"coop":{"description":"Groupement","fee_pct":1.5}},
+              "theme":{"bg":"#101810","primary":"#64c88c","accent":"#c8a050"}
+            }
+          }
+          for n,s in TEMPLATES.items():
+              (data/f"{n}.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+
+          index_html = r"""<!doctype html>
+          <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>SimForge Web</title><link rel="stylesheet" href="./style.css">
+          <div class="wrap">
+            <h1>SimForge Web</h1>
+            <div class="card">
+              <label>Template</label>
+              <select id="tpl">
+                <option value="farm_sim">farm_sim</option>
+                <option value="transport_tycoon">transport_tycoon</option>
+                <option value="forestry_manager">forestry_manager</option>
+              </select>
+              <label>Prompt / thème</label>
+              <textarea id="prompt" rows="2" placeholder="Exploitations locales, circuits courts, météo dynamique."></textarea>
+              <button id="start">Lancer la simulation</button>
+              <div id="msg"></div>
+            </div>
+            <div class="card">
+              <canvas id="view" width="960" height="540" aria-label="simulation"></canvas>
+              <pre id="log"></pre>
+            </div>
+          </div>
+          <script src="./sim.js"></script>"""
+          style = r"""*{box-sizing:border-box}body{margin:0;font-family:ui-sans-serif,system-ui,Segoe UI,Roboto}
+          .wrap{max-width:1100px;margin:20px auto;padding:16px}
+          h1{margin:0 0 16px}.card{border:1px solid #ddd;border-radius:12px;padding:16px;margin:12px 0;background:#fff}
+          label{display:block;margin:.5rem 0 .25rem}select,textarea,button{width:100%;padding:10px;border-radius:8px;border:1px solid #ccc}
+          button{cursor:pointer;font-weight:600}#view{width:100%;border:1px solid #ddd;border-radius:12px;background:#111}
+          #msg{margin-top:8px;color:#555}pre{max-height:220px;overflow:auto;background:#0b1020;color:#cfe3ff;padding:12px;border-radius:8px}
+          @media (prefers-color-scheme: dark){body{background:#0f1115;color:#e6e6e6}.card{background:#141820;border-color:#2a2f3a}
+          select,textarea,button{background:#0f1115;color:#e6e6e6;border-color:#2a2f3a}}"""
+          sim_js = r"""async function loadSpec(n){const r=await fetch(`./data/${n}.json`); if(!r.ok) throw new Error('Spec not found'); return r.json();}
+          function makeSim(spec,prompt){const state={t:0,stock:{},log:[]}; for(const r of spec.resources) state.stock[r]=0;
+            function tick(){state.t++; for(const c of spec.chains){let ok=true; if(c.in){for(const k in c.in){if((state.stock[k]||0)<c.in[k]){ok=false;break}}}
+              if(ok){if(c.in){for(const k in c.in){state.stock[k]-=c.in[k];}} if(c.out){for(const k in c.out){state.stock[k]=(state.stock[k]||0)+c.out[k];}}}
+              for(const r of Object.keys(state.stock)){state.stock[r]+=Math.random()<0.2?1:0;}
+              if(state.t%10===0) state.log.push(JSON.stringify(state.stock)); if(state.log.length>60) state.log.shift();}
+            return {spec,state,tick,prompt};}
+          function draw(ctx,sim){const th=sim.spec.theme||{bg:"#111",primary:"#4ad",accent:"#fa6"}; const W=ctx.canvas.width,H=ctx.canvas.height;
+            ctx.fillStyle=th.bg;ctx.fillRect(0,0,W,H);ctx.fillStyle=th.primary;ctx.fillRect(0,0,W,60);
+            ctx.fillStyle="#000";ctx.globalAlpha=.05;for(let x=0;x<W;x+=20){ctx.fillRect(x,0,2,H);}ctx.globalAlpha=1;
+            ctx.fillStyle="#fff";ctx.font="20px system-ui";ctx.fillText(sim.spec.title,16,36);
+            ctx.font="16px system-ui";let y=90;const e=Object.entries(sim.state.stock).sort((a,b)=>a[0].localeCompare(b[0]));
+            for(const [k,v] of e){ctx.fillStyle=th.accent;ctx.fillRect(16,y-14,Math.min(800,v*8),18);ctx.fillStyle="#fff";ctx.fillText(`${k}: ${v}`,24,y);y+=28;}}
+          async function boot(){const $=s=>document.querySelector(s);const tpl=$('#tpl'),prompt=$('#prompt'),start=$('#start'),msg=$('#msg'),log=$('#log'),ctx=$('#view').getContext('2d');
+            start.onclick=async()=>{start.disabled=true;msg.textContent='Chargement...';try{const spec=await loadSpec(tpl.value);const sim=makeSim(spec,prompt.value.trim());
+              msg.textContent='Simulation en cours';setInterval(()=>{sim.tick();draw(ctx,sim);log.textContent=sim.state.log.join("\\n");},Math.max(200,spec.tick_sec*1000));}
+              catch(e){msg.textContent='Erreur: '+e.message}start.disabled=false};}
+          addEventListener('load',boot);"""
+          (site/"index.html").write_text(index_html, encoding="utf-8")
+          (site/"style.css").write_text(style, encoding="utf-8")
+          (site/"sim.js").write_text(sim_js, encoding="utf-8")
+          PY
+
+      - name: Upload artifact for Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
