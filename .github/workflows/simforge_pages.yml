@@ -1,14 +1,14 @@
-name: SimForge Web — Zero Commit, Zero Token
+name: SimForge Web — Annexes incluses (Zero Commit / Zero Token)
 
 on:
   push:
-    branches: [ "main" ]      # se lance au commit
-  workflow_dispatch:           # relançable à la main
+    branches: [ "main" ]
+  workflow_dispatch:
 
 permissions:
-  contents: read               # pas de push → pas de write
-  pages: write                 # pour déployer GitHub Pages
-  id-token: write              # OIDC pour deploy-pages
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: "pages"
@@ -18,10 +18,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Generate site (web game files)
+      - name: Generate site with annex activities
         shell: bash
         run: |
           python - <<'PY'
@@ -29,33 +28,93 @@ jobs:
           import json, pathlib
           site = pathlib.Path("_site"); site.mkdir(parents=True, exist_ok=True)
           data = site/"data"; data.mkdir(parents=True, exist_ok=True)
+          mods = data/"modules"; mods.mkdir(parents=True, exist_ok=True)
 
+          # --------- ANNEXES (réutilisables) ----------
+          ANNEXES = {
+            "coop_agri": {
+              "title":"Coopérative agricole",
+              "add_resources": ["revenu"],
+              "chains":[ {"in":{"blé":3}, "out":{"revenu":200}, "time":45} ]
+            },
+            "dealership": {
+              "title":"Concession matériel",
+              "add_resources": ["capex"],
+              "chains":[ {"in":{}, "out":{"capex":1}, "time":120} ]
+            },
+            "dairy": {
+              "title":"Laiterie",
+              "add_resources": ["fromage","yaourt"],
+              "chains":[ {"in":{"lait":2}, "out":{"fromage":1}, "time":70},
+                         {"in":{"lait":1}, "out":{"yaourt":2}, "time":50} ]
+            },
+            "biogas": {
+              "title":"Méthanisation",
+              "add_resources": ["biogaz","électricité"],
+              "chains":[ {"in":{"lisier":3}, "out":{"biogaz":2}, "time":90},
+                         {"in":{"biogaz":1}, "out":{"électricité":1}, "time":40} ]
+            },
+            "last_mile": {
+              "title":"Dernier kilomètre",
+              "add_resources": ["livraisons"],
+              "chains":[ {"in":{"colis":1}, "out":{"livraisons":1,"revenu":180}, "time":35} ]
+            },
+            "cold_chain": {
+              "title":"Logistique froide",
+              "add_resources": ["froid"],
+              "chains":[ {"in":{"carburant":1}, "out":{"froid":1}, "time":60} ]
+            },
+            "paper_mill": {
+              "title":"Papeterie",
+              "add_resources": ["pâte","papier"],
+              "chains":[ {"in":{"copeaux":3}, "out":{"pâte":2}, "time":70},
+                         {"in":{"pâte":2}, "out":{"papier":3}, "time":90} ]
+            },
+            "pellets": {
+              "title":"Granulés bois",
+              "add_resources": ["granulés"],
+              "chains":[ {"in":{"copeaux":2}, "out":{"granulés":3}, "time":60} ]
+            }
+          }
+
+          # --------- TEMPLATES de base ----------
           TEMPLATES = {
             "farm_sim": {
-              "title":"AgriSim","tick_sec":1.0,
-              "resources":["blé","lait","bois","diesel"],
-              "chains":[{"in":{"semences":1},"out":{"blé":1},"time":60},{"in":{"blé":2},"out":{"farine":1},"time":90}],
-              "modules":{"coop":{"description":"Coop","fee_pct":2.0},"dealership":{"description":"Concession","markup_pct":8.5},"sawmill":{"description":"Scierie","efficiency":1.2}},
+              "title":"AgriSim",
+              "tick_sec":1.0,
+              "resources":["blé","lait","bois","diesel","lisier"],
+              "chains":[
+                {"in":{"semences":1},"out":{"blé":1},"time":60},
+                {"in":{"blé":2},"out":{"farine":1},"time":90}
+              ],
+              "annexes": ["coop_agri","dealership","dairy","biogas"],
               "theme":{"bg":"#121e12","primary":"#78c878","accent":"#e6c85a"}
             },
             "transport_tycoon": {
-              "title":"TranspoSim","tick_sec":0.8,
+              "title":"TranspoSim",
+              "tick_sec":0.8,
               "resources":["passagers","colis","carburant"],
-              "chains":[{"in":{"colis":1},"out":{"revenu":100},"time":45}],
-              "modules":{"dealership":{"description":"Concession transport","markup_pct":7.5}},
+              "chains":[ {"in":{"colis":1},"out":{"revenu":100},"time":45} ],
+              "annexes": ["dealership","last_mile","cold_chain"],
               "theme":{"bg":"#14161e","primary":"#78b4ff","accent":"#ff8c5a"}
             },
             "forestry_manager": {
-              "title":"ForestSim","tick_sec":1.2,
+              "title":"ForestSim",
+              "tick_sec":1.2,
               "resources":["grumes","planches","copeaux"],
-              "chains":[{"in":{"grumes":2},"out":{"planches":3},"time":120}],
-              "modules":{"sawmill":{"description":"Scierie","efficiency":1.25},"coop":{"description":"Groupement","fee_pct":1.5}},
+              "chains":[ {"in":{"grumes":2},"out":{"planches":3,"copeaux":1},"time":120} ],
+              "annexes": ["paper_mill","pellets","coop_agri"],
               "theme":{"bg":"#101810","primary":"#64c88c","accent":"#c8a050"}
             }
           }
+
+          # écriture des specs
           for n,s in TEMPLATES.items():
               (data/f"{n}.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+          for n,s in ANNEXES.items():
+              (mods/f"{n}.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
 
+          # --------- index.html (UI avec cases annexes dynamiques) ----------
           index_html = r"""<!doctype html>
           <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
           <title>SimForge Web</title><link rel="stylesheet" href="./style.css">
@@ -68,8 +127,9 @@ jobs:
                 <option value="transport_tycoon">transport_tycoon</option>
                 <option value="forestry_manager">forestry_manager</option>
               </select>
+              <div id="annexesBox" class="annexes"></div>
               <label>Prompt / thème</label>
-              <textarea id="prompt" rows="2" placeholder="Exploitations locales, circuits courts, météo dynamique."></textarea>
+              <textarea id="prompt" rows="2" placeholder="Exploitations locales, circuits courts, météo, multi-activités."></textarea>
               <button id="start">Lancer la simulation</button>
               <div id="msg"></div>
             </div>
@@ -79,35 +139,122 @@ jobs:
             </div>
           </div>
           <script src="./sim.js"></script>"""
+          (site/"index.html").write_text(index_html, encoding="utf-8")
+
+          # --------- style.css ----------
           style = r"""*{box-sizing:border-box}body{margin:0;font-family:ui-sans-serif,system-ui,Segoe UI,Roboto}
           .wrap{max-width:1100px;margin:20px auto;padding:16px}
-          h1{margin:0 0 16px}.card{border:1px solid #ddd;border-radius:12px;padding:16px;margin:12px 0;background:#fff}
-          label{display:block;margin:.5rem 0 .25rem}select,textarea,button{width:100%;padding:10px;border-radius:8px;border:1px solid #ccc}
+          .card{border:1px solid #ddd;border-radius:12px;padding:16px;margin:12px 0;background:#fff}
+          label{display:block;margin:.5rem 0 .25rem}
+          select,textarea,button{width:100%;padding:10px;border-radius:8px;border:1px solid #ccc}
+          .annexes{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:10px 0}
+          .annexes label{display:flex;align-items:center;gap:8px;border:1px solid #ddd;border-radius:8px;padding:8px}
           button{cursor:pointer;font-weight:600}#view{width:100%;border:1px solid #ddd;border-radius:12px;background:#111}
           #msg{margin-top:8px;color:#555}pre{max-height:220px;overflow:auto;background:#0b1020;color:#cfe3ff;padding:12px;border-radius:8px}
           @media (prefers-color-scheme: dark){body{background:#0f1115;color:#e6e6e6}.card{background:#141820;border-color:#2a2f3a}
-          select,textarea,button{background:#0f1115;color:#e6e6e6;border-color:#2a2f3a}}"""
-          sim_js = r"""async function loadSpec(n){const r=await fetch(`./data/${n}.json`); if(!r.ok) throw new Error('Spec not found'); return r.json();}
-          function makeSim(spec,prompt){const state={t:0,stock:{},log:[]}; for(const r of spec.resources) state.stock[r]=0;
-            function tick(){state.t++; for(const c of spec.chains){let ok=true; if(c.in){for(const k in c.in){if((state.stock[k]||0)<c.in[k]){ok=false;break}}}
-              if(ok){if(c.in){for(const k in c.in){state.stock[k]-=c.in[k];}} if(c.out){for(const k in c.out){state.stock[k]=(state.stock[k]||0)+c.out[k];}}}
-              for(const r of Object.keys(state.stock)){state.stock[r]+=Math.random()<0.2?1:0;}
-              if(state.t%10===0) state.log.push(JSON.stringify(state.stock)); if(state.log.length>60) state.log.shift();}
-            return {spec,state,tick,prompt};}
-          function draw(ctx,sim){const th=sim.spec.theme||{bg:"#111",primary:"#4ad",accent:"#fa6"}; const W=ctx.canvas.width,H=ctx.canvas.height;
-            ctx.fillStyle=th.bg;ctx.fillRect(0,0,W,H);ctx.fillStyle=th.primary;ctx.fillRect(0,0,W,60);
-            ctx.fillStyle="#000";ctx.globalAlpha=.05;for(let x=0;x<W;x+=20){ctx.fillRect(x,0,2,H);}ctx.globalAlpha=1;
-            ctx.fillStyle="#fff";ctx.font="20px system-ui";ctx.fillText(sim.spec.title,16,36);
-            ctx.font="16px system-ui";let y=90;const e=Object.entries(sim.state.stock).sort((a,b)=>a[0].localeCompare(b[0]));
-            for(const [k,v] of e){ctx.fillStyle=th.accent;ctx.fillRect(16,y-14,Math.min(800,v*8),18);ctx.fillStyle="#fff";ctx.fillText(`${k}: ${v}`,24,y);y+=28;}}
-          async function boot(){const $=s=>document.querySelector(s);const tpl=$('#tpl'),prompt=$('#prompt'),start=$('#start'),msg=$('#msg'),log=$('#log'),ctx=$('#view').getContext('2d');
-            start.onclick=async()=>{start.disabled=true;msg.textContent='Chargement...';try{const spec=await loadSpec(tpl.value);const sim=makeSim(spec,prompt.value.trim());
-              msg.textContent='Simulation en cours';setInterval(()=>{sim.tick();draw(ctx,sim);log.textContent=sim.state.log.join("\\n");},Math.max(200,spec.tick_sec*1000));}
-              catch(e){msg.textContent='Erreur: '+e.message}start.disabled=false};}
-          addEventListener('load',boot);"""
-          (site/"index.html").write_text(index_html, encoding="utf-8")
+          select,textarea,button{background:#0f1115;color:#e6e6e6;border-color:#2a2f3a}}
+          """
           (site/"style.css").write_text(style, encoding="utf-8")
+
+          # --------- sim.js ----------
+          sim_js = r"""async function loadJSON(p){const r=await fetch(p); if(!r.ok) throw new Error('Load '+p); return r.json();}
+          async function loadSpec(name){return loadJSON(`./data/${name}.json`);}
+          async function loadAnnex(id){return loadJSON(`./data/modules/${id}.json`);}
+
+          function mergeAnnex(base, annex){
+            // merge resources
+            for(const r of (annex.add_resources||[])){
+              if(!base.resources.includes(r)) base.resources.push(r);
+            }
+            // merge chains
+            for(const c of (annex.chains||[])){ base.chains.push(c); }
+          }
+
+          function makeSim(spec){
+            const state={t:0,stock:{},log:[]};
+            for(const r of spec.resources) state.stock[r]=0;
+            function tick(){
+              state.t++;
+              for(const c of spec.chains){
+                let ok=true;
+                if(c.in){ for(const k in c.in){ if((state.stock[k]||0) < c.in[k]) { ok=false; break; } } }
+                if(ok){
+                  if(c.in){ for(const k in c.in){ state.stock[k]-=c.in[k]; } }
+                  if(c.out){ for(const k in c.out){ state.stock[k]=(state.stock[k]||0)+c.out[k]; } }
+                }
+              }
+              // petit apport aléatoire pour amorcer
+              for(const k of Object.keys(state.stock)){ if(Math.random()<0.2) state.stock[k]+=1; }
+              if(state.t%10===0) state.log.push(JSON.stringify(state.stock));
+              if(state.log.length>60) state.log.shift();
+            }
+            return {spec,state,tick};
+          }
+
+          function draw(ctx, sim){
+            const th=sim.spec.theme||{bg:"#111",primary:"#4ad",accent:"#fa6"};
+            const W=ctx.canvas.width,H=ctx.canvas.height;
+            ctx.fillStyle=th.bg; ctx.fillRect(0,0,W,H);
+            ctx.fillStyle=th.primary; ctx.fillRect(0,0,W,56);
+            ctx.fillStyle="#fff"; ctx.font="20px system-ui"; ctx.fillText(sim.spec.title,16,34);
+            ctx.font="15px system-ui";
+            let y=88;
+            const items=Object.entries(sim.state.stock).sort((a,b)=>a[0].localeCompare(b[0]));
+            for(const [k,v] of items){
+              ctx.fillStyle=th.accent; ctx.fillRect(16,y-14,Math.min(800, v*8),18);
+              ctx.fillStyle="#fff"; ctx.fillText(`${k}: ${v}`,24,y);
+              y+=26;
+            }
+          }
+
+          async function refreshAnnexes(){
+            const tplSel=document.querySelector('#tpl');
+            const box=document.querySelector('#annexesBox');
+            box.innerHTML='Chargement…';
+            const base=await loadSpec(tplSel.value);
+            box.innerHTML='';
+            for(const id of base.annexes||[]){
+              const mod=await loadAnnex(id);
+              const lab=document.createElement('label');
+              const cb=document.createElement('input'); cb.type='checkbox'; cb.value=id; cb.checked=true;
+              const span=document.createElement('span'); span.textContent=mod.title||id;
+              lab.appendChild(cb); lab.appendChild(span); box.appendChild(lab);
+            }
+          }
+
+          async function boot(){
+            const tplSel=document.querySelector('#tpl');
+            const prompt=document.querySelector('#prompt');
+            const start=document.querySelector('#start');
+            const msg=document.querySelector('#msg');
+            const log=document.querySelector('#log');
+            const ctx=document.querySelector('#view').getContext('2d');
+
+            tplSel.addEventListener('change', refreshAnnexes);
+            await refreshAnnexes();
+
+            start.onclick=async()=>{
+              start.disabled=true; msg.textContent='Préparation…';
+              try{
+                const base=await loadSpec(tplSel.value);
+                const chosen=[...document.querySelectorAll('#annexesBox input[type=checkbox]:checked')].map(x=>x.value);
+                for(const id of chosen){ const a=await loadAnnex(id); mergeAnnex(base, a); }
+                const sim=makeSim(base);
+                msg.textContent='Simulation en cours… ('+chosen.length+' annexes)';
+                setInterval(()=>{ sim.tick(); draw(ctx, sim); log.textContent=sim.state.log.join("\\n"); }, Math.max(200, base.tick_sec*1000));
+              }catch(e){ msg.textContent='Erreur: '+e.message; }
+              start.disabled=false;
+            };
+          }
+          addEventListener('load', boot);
+          """
           (site/"sim.js").write_text(sim_js, encoding="utf-8")
+
+          # petit README dans l’artifact (optionnel)
+          (site/"README.txt").write_text(
+            "SimForge Web — templates + annexes (coop, concession, laiterie, méthanisation, dernier-km, papeterie, granulés bois).",
+            encoding="utf-8"
+          )
           PY
 
       - name: Upload artifact for Pages
